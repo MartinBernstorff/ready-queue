@@ -9,10 +9,10 @@
   :root {
     color-scheme: light dark;
     --bg: #faf8f5; --fg: #26231f; --muted: #8a847b; --card: #ffffff; --border: #ebe6df;
-    --green: #2f9e6a; --green-soft: #e3f4ea; --amber: #b7791f; --radius: 18px;
+    --green: #2f9e6a; --green-soft: #e3f4ea; --amber: #b7791f; --violet: #7c5cd6; --radius: 18px;
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #151413; --fg: #f1eee9; --muted: #8f8a83; --card: #1f1e1c; --border: #2f2d2a; --green: #3fb67c; --green-soft: #1d3428; --amber: #e0a446; }
+    :root { --bg: #151413; --fg: #f1eee9; --muted: #8f8a83; --card: #1f1e1c; --border: #2f2d2a; --green: #3fb67c; --green-soft: #1d3428; --amber: #e0a446; --violet: #a68cf0; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.4 ui-sans-serif, system-ui, -apple-system, sans-serif; }
@@ -101,6 +101,17 @@
   .batch .card { border: none; background: transparent; box-shadow: none; border-radius: 0; opacity: 1; }
   .batch .card + .card { border-top: 1px solid var(--border); }
   .batch.resting { opacity: .6; }
+  /* One-time reminders */
+  .icon.once { background: color-mix(in oklab, var(--violet) 14%, transparent); }
+  .tag { margin-left: 6px; vertical-align: 2px; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--violet); border: 1px solid color-mix(in oklab, var(--violet) 40%, transparent); border-radius: 999px; padding: 0 6px; line-height: 16px; }
+  .field-label { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: -6px; }
+  #rquick button.sel { border-color: var(--green); background: var(--green-soft); }
+  #rquick button:disabled { opacity: .4; cursor: default; }
+  #rquick .wide { grid-column: 1 / -1; }
+  .parsed { font-size: 12px; color: var(--green); margin-top: -4px; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--muted); background: var(--card); border: 1px solid var(--border); border-radius: 999px; padding: 6px 8px 6px 14px; box-shadow: 0 6px 24px rgb(0 0 0 / .14); z-index: 3; }
+  .toast button { padding: 3px 10px; border: none; background: transparent; color: var(--fg); font-weight: 600; }
+  .toast button:hover { background: color-mix(in oklab, var(--fg) 6%, transparent); }
 </style>
 </head>
 <body>
@@ -110,6 +121,7 @@
   <div class="more">
     <div class="menu" id="menu" hidden>
       <button id="addBtn">Add something to check <kbd>N</kbd></button>
+      <button id="remindBtn">Add a reminder <kbd>C</kbd></button>
       <button id="historyBtn">History <kbd>H</kbd></button>
       <button id="laterToggle"></button>
       <button id="notifyBtn"></button>
@@ -140,6 +152,32 @@
     </div>
   </form>
 </dialog>
+
+<dialog id="rdlg">
+  <h2 id="rdlgTitle">Remind me</h2>
+  <form id="rform" method="dialog">
+    <label>What<input name="name" required autocomplete="off" placeholder="e.g. Reply to Anna about the offsite"></label>
+    <div class="field-label">When</div>
+    <div class="quick" id="rquick">
+      <button type="button" class="secondary wide" data-when="now">Now <kbd>1</kbd></button>
+      <button type="button" class="secondary" data-when="30">In 30 min <kbd>2</kbd></button>
+      <button type="button" class="secondary" data-when="60">In 1 hour <kbd>3</kbd></button>
+      <button type="button" class="secondary" data-when="afternoon">This afternoon <kbd>4</kbd></button>
+      <button type="button" class="secondary" data-when="tomorrow">Tomorrow 09:00 <kbd>5</kbd></button>
+    </div>
+    <div class="parsed" id="rparsed"></div>
+    <label>Link<small>Optional. Opens when you mark it done</small><input name="url" type="text" autocomplete="off" spellcheck="false" placeholder="https://…"></label>
+    <div class="dlg-actions">
+      <button type="button" class="danger" id="rdelBtn">Delete</button>
+      <span style="display:flex;gap:8px;margin-left:auto">
+        <button type="button" class="secondary" id="rcancelBtn">Cancel <kbd>Esc</kbd></button>
+        <button type="submit" class="primary" id="rsubmit">Add <kbd>↵</kbd></button>
+      </span>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" hidden><span id="toastText"></span><button type="button" id="toastUndo">Undo</button></div>
 
 <dialog id="hdlg">
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
@@ -203,7 +241,8 @@ function rel(t) {
 const since = it => Date.now() - it.last;
 // A manual schedule overrides the rest timer until the next check.
 const readyAt = it => it.nextAt ?? it.last + it.rest * MIN;
-const urgency = it => since(it) / (it.budget * MIN);
+// Reminders (it.once) have no budget: once due they go first in their batch.
+const urgency = it => it.once ? 1e9 + (Date.now() - it.nextAt) / MIN : since(it) / (it.budget * MIN);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // Batching: items that become available within BATCH_MIN of each other are grouped and become available together,
@@ -241,6 +280,12 @@ function logCheck(it, kind) {
 function markChecked(id, kind) {
   const it = items.find(i => i.id === id);
   if (!it) return;
+  if (it.once) { // a reminder is gone once done
+    logCheck(it, 'done');
+    items = items.filter(i => i.id !== id);
+    save(); render();
+    return;
+  }
   logCheck(it, kind);
   it.last = Date.now();
   delete it.nextAt;
@@ -258,6 +303,7 @@ const ICONS = {
 // mode: 'next' (in the ready batch), 'later' (single resting card) or 'grouped' (row in a resting batch).
 function card(it, idx, mode, at) {
   const key = idx < 9 ? `<kbd>${idx + 1}</kbd>` : '';
+  if (it.once) return reminderCard(it, key, mode);
   let line;
   if (mode === 'next') line = urgency(it) > 0.8 ? `<div class="line nudge">Been a while. Worth a look soon</div>` : `<div class="line">${esc(it.note || 'Available now')}</div>`;
   else if (mode === 'grouped') line = `<div class="line">${esc(it.note || '')}</div>`;
@@ -274,6 +320,26 @@ function card(it, idx, mode, at) {
     <div class="actions">
       <a class="btn open" href="${esc(it.url)}" ${/^https?:/i.test(it.url) ? 'target="_blank" rel="noopener"' : ''} data-open="${it.id}" title="${mode === 'next' ? '' : 'Opening early resets the timer'}">${mode === 'next' ? 'Open ↗' : 'Peek ↗'} ${key}</a>
     </div>
+  </div>`;
+}
+
+function reminderCard(it, key, mode) {
+  const at = sameDay(it.nextAt, Date.now()) ? `At ${fmtTime(it.nextAt)}` : rel(it.nextAt).replace(/^./, c => c.toUpperCase());
+  const line = mode === 'next' ? `Set at ${fmtTime(it.last)}` : at;
+  const label = `${it.url ? 'Done ↗' : 'Done ✓'} ${key}`;
+  const attrs = `class="btn open" data-open="${it.id}" title="Mark as done${it.url ? ' and open the link' : ''}"`;
+  const action = it.url
+    ? `<a ${attrs} href="${esc(it.url)}" ${/^https?:/i.test(it.url) ? 'target="_blank" rel="noopener"' : ''}>${label}</a>`
+    : `<button type="button" ${attrs}>${label}</button>`;
+  return `<div class="card ${mode === 'next' ? 'next' : ''} ${mode === 'later' ? 'resting' : ''}" data-card="${it.id}">
+    <div class="icon once">${esc(it.icon || '🔔')}</div>
+    <div class="body"><div class="title">${esc(it.name)}<span class="tag">Once</span></div><div class="line">${esc(line)}</div></div>
+    <div class="keys">
+      <button data-check="${it.id}" title="Mark as done">${ICONS.check}C</button>
+      <button data-edit="${it.id}" title="Edit">${ICONS.edit}E</button>
+      <button data-schedule="${it.id}" title="Snooze">${ICONS.clock}S</button>
+    </div>
+    <div class="actions">${action}</div>
   </div>`;
 }
 
@@ -309,7 +375,8 @@ const BUDGET_WARN_MIN = 10;
 function laterHead(later) {
   if (!laterCollapsed()) return `<div class="section">Later</div>`;
   // Collapsed: show nothing, unless a budget is about to run out.
-  const all = later.flatMap(b => b.items);
+  const all = later.flatMap(b => b.items).filter(it => !it.once);
+  if (!all.length) return '';
   const tight = all.map(it => ({ it, end: it.last + it.budget * MIN })).sort((a, b) => a.end - b.end)[0];
   const left = (tight.end - Date.now()) / MIN;
   if (left > BUDGET_WARN_MIN) return '';
@@ -381,6 +448,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') setMenu(fals
 const dlg = document.getElementById('dlg'), form = document.getElementById('form');
 let editingId = null;
 function openDialog(id) {
+  if (items.find(i => i.id === id)?.once) return openReminder(id);
   editingId = id;
   const it = items.find(i => i.id === id) || { icon: '✨', name: '', url: '', note: '', rest: 60, budget: 180 };
   document.getElementById('dlgTitle').textContent = id ? `Edit ${it.name}` : 'Add something to check';
@@ -411,8 +479,8 @@ function openSchedule(id) {
   const it = items.find(i => i.id === id);
   if (!it) return;
   schedulingId = id;
-  document.getElementById('sdlgTitle').textContent = `When should you check ${it.name}?`;
-  document.getElementById('unschedBtn').hidden = !it.nextAt;
+  document.getElementById('sdlgTitle').textContent = it.once ? `Snooze “${it.name}” until…` : `When should you check ${it.name}?`;
+  document.getElementById('unschedBtn').hidden = !it.nextAt || !!it.once;
   const d = new Date(readyAt(it));
   sform.elements.at.value = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   sdlg.showModal();
@@ -441,6 +509,85 @@ sdlg.addEventListener('keydown', e => {
   if (/^[1-4]$/.test(e.key)) { e.preventDefault(); press(document.querySelector(`#quick [data-in]:nth-child(${e.key})`)); }
   else if (e.key.toLowerCase() === 'c' && !document.getElementById('unschedBtn').hidden) { e.preventDefault(); press(document.getElementById('unschedBtn')); }
 });
+
+// Reminder dialog. "When" defaults to now; when editing, no choice keeps the current time.
+const rdlg = document.getElementById('rdlg'), rform = document.getElementById('rform');
+let remindingId = null, rWhen = 'now';
+function whenTs(w) {
+  const d = new Date();
+  if (w === 'now') return Date.now();
+  if (w === 'afternoon') { d.setHours(15, 0, 0, 0); return d.getTime(); }
+  if (w === 'tomorrow') { d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d.getTime(); }
+  return Date.now() + +w * MIN;
+}
+function fmtWhen(ts) {
+  if (ts - Date.now() < MIN) return 'Now · goes straight to Next up';
+  if (sameDay(ts, Date.now())) return `${fmtTime(ts)} today`;
+  if (sameDay(ts, Date.now() + 86_400_000)) return `Tomorrow at ${fmtTime(ts)}`;
+  return rel(ts);
+}
+function renderWhen() {
+  for (const b of document.querySelectorAll('#rquick [data-when]')) {
+    b.classList.toggle('sel', b.dataset.when === rWhen);
+    if (b.dataset.when === 'afternoon') b.disabled = whenTs('afternoon') <= Date.now();
+  }
+  const cur = items.find(i => i.id === remindingId);
+  document.getElementById('rparsed').textContent = rWhen ? `→ ${fmtWhen(whenTs(rWhen))}` : `→ Keeps ${fmtWhen(cur.nextAt)}`;
+}
+function openReminder(id) {
+  remindingId = id;
+  const it = items.find(i => i.id === id);
+  rWhen = it ? null : 'now';
+  document.getElementById('rdlgTitle').textContent = it ? 'Edit reminder' : 'Remind me';
+  document.getElementById('rsubmit').innerHTML = `${it ? 'Save' : 'Add'} <kbd>↵</kbd>`;
+  document.getElementById('rdelBtn').hidden = !it;
+  rform.elements.name.value = it?.name ?? '';
+  rform.elements.url.value = it?.url ?? '';
+  renderWhen();
+  rdlg.showModal();
+  rform.elements.name.focus();
+}
+document.getElementById('rquick').addEventListener('click', e => {
+  const b = e.target.closest('[data-when]');
+  if (b && !b.disabled) { rWhen = b.dataset.when; renderWhen(); rform.elements.name.focus(); } // back to the text so ↵ saves
+});
+rdlg.addEventListener('keydown', e => {
+  if (e.target.matches('input')) return; // typing
+  if (/^[1-5]$/.test(e.key)) { e.preventDefault(); press(document.querySelector(`#rquick [data-when]:nth-child(${e.key})`)); }
+});
+rform.addEventListener('submit', e => {
+  e.preventDefault();
+  const name = rform.elements.name.value.trim(), url = rform.elements.url.value.trim();
+  if (!name) return;
+  const it = items.find(i => i.id === remindingId);
+  if (it) Object.assign(it, { name, url, nextAt: rWhen ? whenTs(rWhen) : it.nextAt });
+  else {
+    const id = crypto.randomUUID();
+    const nextAt = whenTs(rWhen);
+    items.push({ id, once: true, icon: '🔔', name, url, nextAt, last: Date.now() });
+    if (nextAt - Date.now() >= MIN) showToast(`Reminder set for ${fmtWhen(nextAt)}`, () => { items = items.filter(i => i.id !== id); save(); render(); });
+  }
+  document.activeElement.blur(); // right away, so a quick next hotkey isn't swallowed
+  save(); rdlg.close(); render();
+});
+document.getElementById('rcancelBtn').onclick = () => rdlg.close();
+// Don't leave focus in the closed dialog's text field, or page hotkeys stop working.
+rdlg.addEventListener('close', () => { if (rdlg.contains(document.activeElement)) document.activeElement.blur(); });
+document.getElementById('rdelBtn').onclick = () => {
+  items = items.filter(i => i.id !== remindingId); save(); rdlg.close(); render();
+};
+document.getElementById('remindBtn').onclick = () => openReminder(null);
+
+// Toast with undo
+let toastTimer = null, toastUndo = null;
+function showToast(text, undo) {
+  document.getElementById('toastText').textContent = text;
+  toastUndo = undo;
+  document.getElementById('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { document.getElementById('toast').hidden = true; }, 6000);
+}
+document.getElementById('toastUndo').onclick = () => { toastUndo?.(); document.getElementById('toast').hidden = true; };
 
 // History view: entries grouped by day, then into sessions (checks within SESSION_MIN of each other
 // count as one context switch). Gaps between sessions are your focus blocks.
@@ -474,7 +621,7 @@ function renderHistory() {
     const body = sessions.map((s, i) => {
       const rows = s.map(e => {
         const after = e.waited > 8 * 60 * MIN ? 'first of the day' : `after ${durShort(e.waited)}`; // overnight gaps aren't interesting
-        const what = e.kind === 'peek' ? `Peeked early, ${after}` : e.kind === 'mark' ? `Marked as checked, ${after}` : `Opened, ${after}`;
+        const what = e.kind === 'done' ? `Reminder done, ${durShort(e.waited)} after setting it` : e.kind === 'peek' ? `Peeked early, ${after}` : e.kind === 'mark' ? `Marked as checked, ${after}` : `Opened, ${after}`;
         return `<div class="entry"><time>${fmtTime(e.at)}</time><span>${esc(e.icon || '•')} ${esc(e.name)}</span><span class="what kind-${e.kind}">${what}</span></div>`;
       }).join('');
       const gap = i < gaps.length ? `<div class="gap">${durShort(gaps[i])} of focus</div>` : '';
@@ -509,11 +656,12 @@ let hoveredId = null;
 document.getElementById('queue').addEventListener('mouseover', e => { hoveredId = e.target.closest('[data-card]')?.dataset.card ?? null; });
 document.getElementById('queue').addEventListener('mouseleave', () => { hoveredId = null; });
 
-// Hotkeys: 1–9 open the nth card, M opens the ⋯ menu, N adds, H shows history, L folds Later, C / E / S check / edit / schedule the hovered card. Hotkeys press the button so you see it react.
+// Hotkeys: 1–9 open the nth card, M opens the ⋯ menu, N adds, H shows history, L folds Later, C / E / S check / edit / schedule the hovered card.
+// C with no card hovered adds a reminder. Hotkeys press the button so you see it react.
 const hoverKeys = { c: 'check', e: 'edit', s: 'schedule' };
 function press(el) { el.classList.add('pressed'); setTimeout(() => el.classList.remove('pressed'), 120); el.click(); }
 document.addEventListener('keydown', e => {
-  if (dlg.open || sdlg.open || hdlg.open || e.metaKey || e.ctrlKey || e.altKey || e.target.matches('input')) return;
+  if (dlg.open || sdlg.open || hdlg.open || rdlg.open || e.metaKey || e.ctrlKey || e.altKey || e.target.matches('input')) return;
   if (/^[1-9]$/.test(e.key)) {
     const btn = document.querySelectorAll('[data-open]')[+e.key - 1];
     if (btn) { e.preventDefault(); press(btn); }
@@ -521,9 +669,10 @@ document.addEventListener('keydown', e => {
   else if (e.key.toLowerCase() === 'n') { e.preventDefault(); press(document.getElementById('addBtn')); }
   else if (e.key.toLowerCase() === 'h') { e.preventDefault(); press(document.getElementById('historyBtn')); }
   else if (e.key.toLowerCase() === 'l') { e.preventDefault(); press(document.getElementById('laterToggle')); }
-  else if (hoveredId && hoverKeys[e.key.toLowerCase()]) {
-    const btn = document.querySelector(`[data-${hoverKeys[e.key.toLowerCase()]}="${hoveredId}"]`);
+  else if (hoverKeys[e.key.toLowerCase()]) {
+    const btn = hoveredId && document.querySelector(`[data-${hoverKeys[e.key.toLowerCase()]}="${hoveredId}"]`);
     if (btn) { e.preventDefault(); press(btn); }
+    else if (e.key.toLowerCase() === 'c') { e.preventDefault(); press(document.getElementById('remindBtn')); }
   }
 });
 
