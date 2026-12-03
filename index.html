@@ -313,7 +313,7 @@ function card(it, idx, mode, at) {
     <div class="icon">${esc(it.icon || '•')}</div>
     <div class="body"><div class="title">${esc(it.name)}</div>${line}</div>
     <div class="keys">
-      <button data-check="${it.id}" title="Mark as checked (e.g. you checked in the desktop app)">${ICONS.check}C</button>
+      <button data-check="${it.id}" title="Mark as checked (e.g. you checked in the desktop app)">${ICONS.check}U</button>
       <button data-edit="${it.id}" title="Edit">${ICONS.edit}E</button>
       <button data-schedule="${it.id}" title="Schedule next check">${ICONS.clock}S</button>
     </div>
@@ -335,7 +335,7 @@ function reminderCard(it, key, mode) {
     <div class="icon once">${esc(it.icon || '🔔')}</div>
     <div class="body"><div class="title">${esc(it.name)}<span class="tag">Once</span></div><div class="line">${esc(line)}</div></div>
     <div class="keys">
-      <button data-check="${it.id}" title="Mark as done">${ICONS.check}C</button>
+      <button data-check="${it.id}" title="Mark as done">${ICONS.check}U</button>
       <button data-edit="${it.id}" title="Edit">${ICONS.edit}E</button>
       <button data-schedule="${it.id}" title="Snooze">${ICONS.clock}S</button>
     </div>
@@ -656,9 +656,9 @@ let hoveredId = null;
 document.getElementById('queue').addEventListener('mouseover', e => { hoveredId = e.target.closest('[data-card]')?.dataset.card ?? null; });
 document.getElementById('queue').addEventListener('mouseleave', () => { hoveredId = null; });
 
-// Hotkeys: 1–9 open the nth card, M opens the ⋯ menu, N adds, H shows history, L folds Later, C / E / S check / edit / schedule the hovered card.
-// C with no card hovered adds a reminder. Hotkeys press the button so you see it react.
-const hoverKeys = { c: 'check', e: 'edit', s: 'schedule' };
+// Hotkeys: 1–9 open the nth card, M opens the ⋯ menu, N adds, H shows history, L folds Later, C adds a reminder, U / E / S check / edit / schedule the hovered card.
+// Hotkeys press the button so you see it react.
+const hoverKeys = { u: 'check', e: 'edit', s: 'schedule' };
 function press(el) { el.classList.add('pressed'); setTimeout(() => el.classList.remove('pressed'), 120); el.click(); }
 document.addEventListener('keydown', e => {
   if (dlg.open || sdlg.open || hdlg.open || rdlg.open || e.metaKey || e.ctrlKey || e.altKey || e.target.matches('input')) return;
@@ -669,10 +669,10 @@ document.addEventListener('keydown', e => {
   else if (e.key.toLowerCase() === 'n') { e.preventDefault(); press(document.getElementById('addBtn')); }
   else if (e.key.toLowerCase() === 'h') { e.preventDefault(); press(document.getElementById('historyBtn')); }
   else if (e.key.toLowerCase() === 'l') { e.preventDefault(); press(document.getElementById('laterToggle')); }
+  else if (e.key.toLowerCase() === 'c') { e.preventDefault(); press(document.getElementById('remindBtn')); }
   else if (hoverKeys[e.key.toLowerCase()]) {
     const btn = hoveredId && document.querySelector(`[data-${hoverKeys[e.key.toLowerCase()]}="${hoveredId}"]`);
     if (btn) { e.preventDefault(); press(btn); }
-    else if (e.key.toLowerCase() === 'c') { e.preventDefault(); press(document.getElementById('remindBtn')); }
   }
 });
 
